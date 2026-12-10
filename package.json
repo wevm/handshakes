@@ -26,7 +26,7 @@
   "name": "handshakes",
   "description": "Short-lived OAuth tokens for workloads and CLIs, in place of stored API keys.",
   "type": "module",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",
