@@ -34,6 +34,7 @@ export const policies = [
 - **`issuer`:** The exact `iss` of the subject token. The keys come from its discovery document.
 - **`maxAge`:** The longest age of the subject token, from its `iat`, in seconds. A token without `iat` is refused. Default: any age.
 - **`maxLifetime`:** The longest lifetime of the issued credential, in seconds. The credential also expires no later than the subject token. Default: the lifetime that the server sets.
+- **`profile`:** The grant that the policy accepts. `wag` accepts a [Workload Authorization Grant](/guides/workload-authorization-grant) only. Default: a subject token of the token exchange only.
 - **`resources`:** The RFC 8707 resources that a request may name. A request for another resource receives `invalid_target`. Default: none, so a request that names a resource is refused.
 - **`scopes`:** The scopes of the issued credential. A request may ask for a subset.
 
@@ -268,6 +269,34 @@ Policy.vercel({
 - **`team`:** The slug of the team, for the team issuer.
 
 `Policy.vercel` throws a `TypeError` when neither `team` nor `issuer` is set.
+
+## Policy.wag
+
+Returns a policy for the [Workload Authorization Grant](/guides/workload-authorization-grant) of one Workload Identity Provider, such as an agent platform. The policy is the registration of the provider. Without `claims`, it accepts every workload of the provider, also a `sub` that the server has not received before.
+
+```ts
+import { Policy } from 'handshakes/server'
+
+// Accepts the agents of one tenant of an agent platform that have the support role
+Policy.wag({
+  audience: 'https://auth.example.com',
+  claims: { roles: 'support', tenant: 'acme' },
+  issuer: 'https://agents.example.com',
+  scopes: ['tickets:read'],
+})
+```
+
+- **`audience`:** The `aud` of the grant: the issuer identifier of the authorization server. Required.
+- **`claims`:** Claims that the grant must carry, such as a tenant claim where providers share one issuer. A claim that holds a list, such as `roles`, matches when one of its values matches. Default: none.
+- **`clientId`:** The OAuth client that receives the issued token.
+- **`id`:** Default: `wag:<issuer>`.
+- **`issuer`:** The issuer identifier of the Workload Identity Provider. Required.
+- **`maxAge`:** The longest age of the grant, in seconds.
+- **`maxLifetime`:** In seconds.
+- **`resources`:** The RFC 8707 resources that a request may name.
+- **`scopes`:** The scopes of the issued credential. Required.
+
+`Server.create` throws a `TypeError` for a `wag` policy that matches `nickname`, since the platform sets this claim freely.
 
 ## Policy.from
 

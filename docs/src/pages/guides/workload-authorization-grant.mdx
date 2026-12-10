@@ -1,0 +1,136 @@
+# Workload Authorization Grant [Accepts the signed grants of agent platforms and other workload identity providers]
+
+## Overview
+
+A Workload Authorization Grant is a JWT that a Workload Identity Provider, such as an agent platform, signs for one workload. The workload sends it to the token endpoint of an authorization server with the JWT bearer grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)), and receives an access token. [draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/) defines it.
+
+:::warning
+The specification is an individual Internet-Draft. It can change before it becomes a standard.
+:::
+
+The grant differs from the subject token of a [token exchange](/guides/token-exchange) in three ways:
+
+- **Header:** It has `typ: oauth-wag+jwt`. A server never accepts it as a subject token, and never accepts a platform token as a grant.
+- **Registration:** The server registers the provider, not each workload. A `sub` that the server has not received before is valid.
+- **Claims:** It carries `sub`, `jti`, `iat`, and one `aud`, the issuer of the authorization server. It can also carry `roles` and `nickname`.
+
+```mermaid
+sequenceDiagram
+  %% The agent stores no secret. The provider signs a new grant for each request.
+  participant W as Agent (client.token)
+  participant P as Workload Identity Provider
+  participant AS as Authorization server
+  W->>P: 1. Request a grant for the authorization server
+  P-->>W: 2. Grant (JWT, typ oauth-wag+jwt)
+  W->>AS: 3. POST the grant as assertion (RFC 7523)
+  AS->>P: 4. Read the keys of the provider, cached
+  AS-->>W: 5. Access token, cached
+```
+
+## Walkthrough
+
+### Register the Provider
+
+`Policy.wag` registers one provider on [`Server.create`](/api/server/server/create). The audience is the issuer of the server.
+
+```ts [server.ts]
+import { Policy, Server } from 'handshakes/server'
+
+const server = Server.create({
+  // Mints the credential. `context.claims.sub` names the agent.
+  issue: async (context) => ({
+    accessToken: await keys.mint({ expiresAt: context.expiresAt, scopes: context.scopes }),
+    expiresAt: context.expiresAt,
+  }),
+  issuer: 'https://auth.example.com',
+  policies: [
+    Policy.wag({
+      audience: 'https://auth.example.com',
+      // Accepts only the agents with the support role
+      claims: { roles: 'support' },
+      issuer: 'https://agents.example.com',
+      resources: ['https://api.example.com'],
+      scopes: ['tickets:read'],
+    }),
+  ],
+})
+
+export default { fetch: server.fetch }
+```
+
+The metadata of the server names the JWT bearer grant and the `urn:ietf:params:oauth:grant-profile:wag` profile. A policy without `claims` accepts every agent of the provider. Use `claims` for a tenant claim when providers share one issuer.
+
+### Send the Grant
+
+`Client.create` sends a subject token with `typ: oauth-wag+jwt` as a grant. Return the grant of the provider from a source of `Source.from`.
+
+```ts [client.ts]
+import { Client, Source } from 'handshakes'
+
+export const client = Client.create({
+  issuer: 'https://auth.example.com',
+  resource: 'https://api.example.com',
+  sources: [
+    Source.from({
+      detect: () => true,
+      name: 'agents',
+      // The grant that the platform signs for the audience
+      token: (context) => platform.grant({ audience: context.audience }),
+    }),
+  ],
+})
+
+const token = await client.token()
+```
+
+Without `Client`, [`Exchange.assertion`](/api/core/exchange/assertion) sends one grant.
+
+### Refusals
+
+Each refusal returns `invalid_grant` with one description, so a caller cannot learn which check failed.
+
+| Grant                                                            | Result          |
+| ---------------------------------------------------------------- | --------------- |
+| No `jti`, no `sub`, no `iat`, or more than one `aud`             | `invalid_grant` |
+| `aud` other than the audience of the policy                      | `invalid_grant` |
+| `typ` other than `oauth-wag+jwt`, such as a GitHub Actions token | `invalid_grant` |
+| Claims that no `wag` policy matches                              | `invalid_grant` |
+
+## Recipes
+
+### Roles
+
+A claim of a policy matches a list claim of the grant, such as `roles`, when one of its values matches. Never match `nickname`, since the platform sets it freely. `Server.create` throws a `TypeError` for it.
+
+### Replay
+
+The server does not track `jti`. To refuse a grant that was sent before, store `context.claims.jti` in `issue`, and throw when it is present.
+
+### Tests
+
+The `wag` preset of [`Issuer.create`](/api/test/issuer/create) signs grants with `typ: oauth-wag+jwt`.
+
+```ts [client.test.ts]
+import { Client, Source } from 'handshakes'
+import { Issuer } from 'handshakes/test'
+
+const issuer = await Issuer.create()
+
+const client = Client.create({
+  env: {},
+  issuer: 'https://auth.example.com',
+  sources: [
+    Source.from({
+      detect: () => true,
+      name: 'agents',
+      token: (context) => issuer.sign({ audience: context.audience, preset: 'wag' }),
+    }),
+  ],
+})
+```
+
+## More
+
+- [`Policy.wag`](/api/server/policy#policywag): the options of the policy.
+- [`Server.create`](/api/server/server/create#token-requests): the checks of a grant.
+- [`Exchange.assertion`](/api/core/exchange/assertion): sends one grant.

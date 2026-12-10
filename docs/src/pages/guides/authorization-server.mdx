@@ -86,7 +86,7 @@ The client needs only the issuer. It reads the token endpoint from the metadata.
 | `POST`  | The issuer path, then `/oauth2/token`                           | The RFC 8693 response, or an RFC 6749 §5.2 error     |
 | Other   | Any                                                             | `404` with `invalid_request`                         |
 
-The metadata lists only the token exchange in `grant_types_supported`, and `none` in `token_endpoint_auth_methods_supported`. The trust policy authorizes the request, not a client secret.
+The metadata lists the token exchange and the JWT bearer grant of the [Workload Authorization Grant](/guides/workload-authorization-grant) in `grant_types_supported`, and `none` in `token_endpoint_auth_methods_supported`. The trust policy authorizes the request, not a client secret.
 
 ### Request and Response
 

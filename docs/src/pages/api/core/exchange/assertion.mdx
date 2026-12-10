@@ -1,0 +1,100 @@
+# Exchange.assertion [Sends a Workload Authorization Grant for an access token]
+
+`assertion` sends a JWT as the assertion of the JWT bearer grant of [RFC 7523 §2.1](https://www.rfc-editor.org/rfc/rfc7523#section-2.1), such as a [Workload Authorization Grant](/guides/workload-authorization-grant). [`Client.create`](/api/core/client/create) calls `assertion` for a subject token with `typ: oauth-wag+jwt`, then caches the access token.
+
+```ts [example.ts]
+import { Exchange } from 'handshakes'
+
+// The grant that the agent platform signs, with the authorization server as its audience
+const grant = await platform.grant({ audience: 'https://auth.example.com' })
+
+// [!code hl:6]
+// Sends the grant for an access token that expires no later than it
+const issued = await Exchange.assertion({
+  assertion: grant.value,
+  assertionExpiresAt: grant.expiresAt,
+  endpoint: 'https://auth.example.com/oauth2/token',
+  resource: 'https://api.example.com',
+})
+```
+
+## Signature
+
+```ts
+// An access token for one assertion
+const issued = await Exchange.assertion(options)
+```
+
+The request is `application/x-www-form-urlencoded`, and it times out after 20 seconds. It authenticates no client. A field whose option is `undefined` is left out.
+
+| Field        | Value                                         |
+| ------------ | --------------------------------------------- |
+| `grant_type` | `urn:ietf:params:oauth:grant-type:jwt-bearer` |
+| `assertion`  | `assertion`                                   |
+| `resource`   | `resource`                                    |
+| `scope`      | `scope`                                       |
+| Other fields | `parameters`                                  |
+
+## Parameters
+
+### options.assertion
+
+- **Type:** `string`
+
+The JWT, such as a Workload Authorization Grant. It is sent as `assertion`, and never appears in an error.
+
+### options.assertionExpiresAt
+
+- **Type:** `number`
+- **Default:** `undefined`
+
+When the assertion expires, in milliseconds since the epoch. The returned `expiresAt` is the earlier of this value and `expires_in` of the response. If the response has no `expires_in` and `assertionExpiresAt` is not set, `assertion` throws `Exchange.RejectedError` with `error: 'invalid_response'`.
+
+### options.endpoint
+
+- **Type:** `string`
+
+The token endpoint. [`Metadata.authorizationServer`](/api/core/metadata/authorization-server) supplies the endpoint of an issuer.
+
+### options.fetch
+
+- **Type:** `typeof globalThis.fetch`
+- **Default:** `globalThis.fetch`
+
+Sends the request.
+
+### options.parameters
+
+- **Type:** `Readonly<Record<string, string>>`
+- **Default:** `undefined`
+
+Extra fields. A parameter replaces `resource` or `scope`, but never `grant_type` or `assertion`.
+
+### options.resource
+
+- **Type:** `string`
+- **Default:** `undefined`
+
+The RFC 8707 resource of the access token. The draft recommends it, so that the access token reaches one API only.
+
+### options.scope
+
+- **Type:** `string`
+- **Default:** `undefined`
+
+Space-separated scopes. A trust policy can allow a subset of its scopes.
+
+## Returns
+
+- **Type:** `Promise<Exchange.Issued>`
+
+The same result as [`Exchange.request`](/api/core/exchange/request#returns). `issuedTokenType` is `urn:ietf:params:oauth:token-type:access_token` when the response has no `issued_token_type`.
+
+## Errors
+
+- **`Exchange.RejectedError`:** The token endpoint returns an RFC 6749 §5.2 error, or a response without an `access_token` or an expiry. An `invalid_grant` means that no trust policy of the server matches the assertion.
+
+## Types
+
+- **`Exchange.assertion.ErrorType`:** The errors of `assertion`.
+- **`Exchange.assertion.Options`:** The options of `assertion`.

@@ -1,5 +1,5 @@
 /** @module Resolves access tokens through stored grants and the device grant, against a local Better Auth server. */
-import { Client, Grant, Store } from 'handshakes'
+import { Client, Grant, Source, Store } from 'handshakes'
 import { Policy, Resource, Server as ExchangeServer } from 'handshakes/server'
 import { Issuer } from 'handshakes/test'
 import * as Http from '../test/Http.js'
@@ -278,6 +278,12 @@ describe('with a subject token', () => {
               repositoryId: '812345',
               scopes: ['data:read'],
             }),
+            Policy.wag({
+              audience: url,
+              issuer: issuer.url,
+              resources: ['https://api.example.com'],
+              scopes: ['tickets:read'],
+            }),
           ],
         }).fetch,
     )
@@ -285,6 +291,28 @@ describe('with a subject token', () => {
 
   afterAll(async () => {
     await Promise.all([issuer.close(), server.close()])
+  })
+
+  test('sends a Workload Authorization Grant with the JWT bearer grant', async () => {
+    const client = Client.create({
+      env: {},
+      issuer: server.url,
+      resource: 'https://api.example.com',
+      sources: [
+        Source.from({
+          detect: () => true,
+          name: 'agents',
+          token: (context) => issuer.sign({ audience: context.audience, preset: 'wag' }),
+        }),
+      ],
+    })
+
+    const token = await client.token()
+
+    // Only the `wag` policy grants `tickets:read`.
+    expect(token.method).toMatchInlineSnapshot(`"exchange"`)
+    expect(token.scope).toMatchInlineSnapshot(`"tickets:read"`)
+    expect(token.expiresAt <= Date.now() + 300_000).toMatchInlineSnapshot(`true`)
   })
 
   test('exchanges the subject token of the detected source', async () => {

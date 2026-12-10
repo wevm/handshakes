@@ -63,6 +63,7 @@ describe('create', () => {
     expect(metadata['grant_types_supported']).toMatchInlineSnapshot(`
       [
         "urn:ietf:params:oauth:grant-type:token-exchange",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
       ]
     `)
   })
@@ -235,7 +236,7 @@ describe('create', () => {
       {
         "body": {
           "error": "unsupported_grant_type",
-          "error_description": "grant_type must be urn:ietf:params:oauth:grant-type:token-exchange.",
+          "error_description": "grant_type must be urn:ietf:params:oauth:grant-type:token-exchange or urn:ietf:params:oauth:grant-type:jwt-bearer.",
         },
         "status": 400,
       }
@@ -254,5 +255,230 @@ describe('create', () => {
         "status": 400,
       }
     `)
+  })
+  describe('Workload Authorization Grant', () => {
+    let wag: Awaited<ReturnType<typeof Http.serve>>
+
+    beforeAll(async () => {
+      wag = await Http.serve(
+        (url) =>
+          Server.create({
+            issue: async (context) => {
+              issued.push(context)
+              return { accessToken: `key_${issued.length}`, expiresAt: context.expiresAt }
+            },
+            issuer: url,
+            policies: [
+              Policy.wag({
+                audience: url,
+                issuer: issuer.url,
+                resources: ['https://api.example.com'],
+                scopes: ['tickets:read', 'comments:write'],
+              }),
+              Policy.wag({
+                audience: url,
+                claims: { roles: 'databases-team', tenant: 'acme' },
+                issuer: other.url,
+                scopes: ['logs:read'],
+              }),
+            ],
+          }).fetch,
+      )
+    })
+
+    afterAll(async () => {
+      await wag.close()
+    })
+
+    /** Sends a JWT bearer grant request with `fields`, and returns the status and the JSON body. */
+    async function grant(fields: Record<string, string>) {
+      const response = await fetch(`${wag.url}/oauth2/token`, {
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          ...fields,
+        }),
+        method: 'POST',
+      })
+      return { body: (await response.json()) as Record<string, unknown>, status: response.status }
+    }
+
+    test('advertises the grant profile', async () => {
+      const metadata = (await (
+        await fetch(`${wag.url}/.well-known/oauth-authorization-server`)
+      ).json()) as Record<string, unknown>
+
+      expect(metadata['authorization_grant_profiles_supported']).toMatchInlineSnapshot(`
+        [
+          "urn:ietf:params:oauth:grant-profile:wag",
+        ]
+      `)
+      expect(metadata['grant_types_supported']).toMatchInlineSnapshot(`
+        [
+          "urn:ietf:params:oauth:grant-type:token-exchange",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        ]
+      `)
+    })
+
+    test('issues a token for a workload that the server has not received before', async () => {
+      const assertion = await issuer.sign({
+        audience: wag.url,
+        claims: { sub: `agent/${crypto.randomUUID()}` },
+        preset: 'wag',
+      })
+
+      const result = await grant({ assertion, resource: 'https://api.example.com' })
+
+      expect(result.status).toMatchInlineSnapshot(`200`)
+      expect(result.body).toMatchInlineSnapshot(
+        { access_token: expect.any(String), expires_in: expect.any(Number) },
+        `
+        {
+          "access_token": Any<String>,
+          "expires_in": Any<Number>,
+          "scope": "tickets:read comments:write",
+          "token_type": "Bearer",
+        }
+      `,
+      )
+      expect(issued.at(-1)?.policy.id === `wag:${issuer.url}`).toMatchInlineSnapshot(`true`)
+      expect(issued.at(-1)?.resources).toMatchInlineSnapshot(`
+        [
+          "https://api.example.com",
+        ]
+      `)
+    })
+
+    test('matches one value of a list claim', async () => {
+      const assertion = await other.sign({
+        audience: wag.url,
+        claims: { tenant: 'acme' },
+        preset: 'wag',
+      })
+
+      const result = await grant({ assertion })
+
+      expect(result.body['scope']).toMatchInlineSnapshot(`"logs:read"`)
+    })
+
+    test.each([
+      ['another tenant', { claims: { tenant: 'globex' } }],
+      ['another role', { claims: { roles: ['payments-team'], tenant: 'acme' } }],
+    ] as const)('refuses %s', async (_, options) => {
+      const assertion = await other.sign({ audience: wag.url, preset: 'wag', ...options })
+
+      const result = await grant({ assertion })
+
+      expect(result.status).toMatchInlineSnapshot(`400`)
+    })
+
+    test.each([
+      ['an audience other than the issuer', () => ({ audience: 'https://other.example.com' })],
+      ['several audiences', () => ({ claims: { aud: [wag.url, 'https://other.example.com'] } })],
+      ['a grant without jti', () => ({ claims: { jti: undefined } })],
+      ['a grant without sub', () => ({ claims: { sub: undefined } })],
+      ['an expired grant', () => ({ expiresIn: -10 })],
+    ] as const)('refuses %s', async (_, options) => {
+      const assertion = await issuer.sign({ audience: wag.url, preset: 'wag', ...options() })
+
+      const result = await grant({ assertion })
+
+      expect(result).toMatchInlineSnapshot(`
+        {
+          "body": {
+            "error": "invalid_grant",
+            "error_description": "The assertion matches no trust policy. The platform must issue a valid assertion, or an administrator of the authorization server must trust its issuer.",
+          },
+          "status": 400,
+        }
+      `)
+    })
+
+    test('refuses a subject token of a platform as a grant', async () => {
+      const assertion = await issuer.sign({ audience: wag.url, preset: 'githubActions' })
+
+      const result = await grant({ assertion })
+
+      expect(result.status).toMatchInlineSnapshot(`400`)
+    })
+
+    test('refuses a grant as the subject token of a token exchange', async () => {
+      // The claims match the GitHub Actions policy of `server`. Only the `typ` of the grant differs.
+      const subjectToken = await issuer.sign({
+        audience: server.url,
+        claims: { ref: 'refs/heads/main', repository_id: '812345' },
+        preset: 'wag',
+      })
+
+      const result = await exchange({ subject_token: subjectToken })
+
+      expect(result).toMatchInlineSnapshot(`
+        {
+          "body": {
+            "error": "invalid_grant",
+            "error_description": "The subject token matches no trust policy.",
+          },
+          "status": 400,
+        }
+      `)
+    })
+
+    test('refuses a grant that a policy of the token exchange names', async () => {
+      const assertion = await issuer.sign({
+        audience: server.url,
+        claims: { repository_id: '812345' },
+        preset: 'wag',
+      })
+
+      const result = await (
+        await fetch(`${server.url}/oauth2/token`, {
+          body: new URLSearchParams({
+            assertion,
+            grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          }),
+          method: 'POST',
+        })
+      ).json()
+
+      expect(result).toMatchInlineSnapshot(`
+        {
+          "error": "invalid_grant",
+          "error_description": "The assertion matches no trust policy. The platform must issue a valid assertion, or an administrator of the authorization server must trust its issuer.",
+        }
+      `)
+    })
+
+    test('rejects a request without an assertion', async () => {
+      const result = await grant({})
+
+      expect(result).toMatchInlineSnapshot(`
+        {
+          "body": {
+            "error": "invalid_request",
+            "error_description": "assertion is required.",
+          },
+          "status": 400,
+        }
+      `)
+    })
+
+    test('rejects a policy that matches nickname', () => {
+      expect(() =>
+        Server.create({
+          issue: async () => ({ accessToken: 'unused', expiresAt: 0 }),
+          issuer: 'https://auth.example.com',
+          policies: [
+            Policy.wag({
+              audience: 'https://auth.example.com',
+              claims: { nickname: 'Database Migration helper' },
+              issuer: 'https://agents.example.com',
+              scopes: [],
+            }),
+          ],
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[TypeError: The policy wag:https://agents.example.com matches \`nickname\`, which the platform sets freely. Match a claim that names the workload, such as \`sub\` or \`roles\`.]`,
+      )
+    })
   })
 })

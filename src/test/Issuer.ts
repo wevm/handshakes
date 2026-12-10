@@ -11,7 +11,8 @@ export type Issuer = {
   close: () => Promise<void>
   /**
    * Returns the environment variables that make the source of `preset` request tokens from this
-   * issuer. Throws a `TypeError` for `kubernetes`, whose token is a file.
+   * issuer. Throws a `TypeError` for `kubernetes`, whose token is a file, and for `wag`, which
+   * has no platform source.
    */
   env: (options: env.Options) => Promise<Readonly<Record<string, string>>>
   /** Returns a signed token with the claims of `preset`. */
@@ -20,7 +21,10 @@ export type Issuer = {
   url: string
 }
 
-/** Platforms whose claims and endpoints the issuer copies. */
+/**
+ * Platforms whose claims and endpoints the issuer copies. `wag` signs a Workload Authorization
+ * Grant of an agent platform, typed `oauth-wag+jwt` (draft-carleton-workload-authz-grant §5.1).
+ */
 export type Preset =
   | 'azure'
   | 'circleci'
@@ -29,6 +33,7 @@ export type Preset =
   | 'gitlab'
   | 'kubernetes'
   | 'vercel'
+  | 'wag'
 
 export declare namespace env {
   type Options = {
@@ -81,7 +86,7 @@ export async function create(): Promise<Issuer> {
 
   async function sign(options: sign.Options): Promise<string> {
     const now = Math.floor(Date.now() / 1000)
-    const header = { alg: 'RS256', kid, typ: 'JWT' }
+    const header = { alg: 'RS256', kid, typ: options.preset === 'wag' ? 'oauth-wag+jwt' : 'JWT' }
     const payload = {
       ...presets[options.preset],
       aud: options.audience,
@@ -220,6 +225,11 @@ export async function create(): Promise<Issuer> {
           'Kubernetes projects the token into a file. Write `sign()` to a file, and read it with `Source.file`.',
         )
 
+      if (options.preset === 'wag')
+        throw new TypeError(
+          'A Workload Authorization Grant has no platform source. Return `sign({ preset: "wag" })` from a source of `Source.from`.',
+        )
+
       return {
         VERCEL: '1',
         VERCEL_OIDC_TOKEN: await sign({
@@ -288,6 +298,11 @@ const presets: Record<Preset, Readonly<Record<string, unknown>>> = {
     project: 'app',
     project_id: 'prj_app',
     sub: 'owner:acme:project:app:environment:production',
+  },
+  wag: {
+    nickname: 'Database Migration helper',
+    roles: ['databases-team'],
+    sub: 'agent/7f3d9as3',
   },
 }
 

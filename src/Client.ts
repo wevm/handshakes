@@ -1,7 +1,7 @@
 /**
  * @module A client for one API. It resolves an access token in a fixed order: a cached token, an
- * exchange of a detected subject token (RFC 8693), a stored grant (refreshed under the store lock),
- * then an interactive device grant (RFC 8628).
+ * exchange of a detected subject token (RFC 8693, or RFC 7523 for a Workload Authorization Grant), a
+ * stored grant (refreshed under the store lock), then an interactive device grant (RFC 8628).
  */
 import * as DeviceGrant from './DeviceGrant.js'
 import * as Exchange from './Exchange.js'
@@ -198,23 +198,39 @@ export function create(options: create.Options): Client {
     return result
   }
 
-  /** Exchanges the subject token of `source` for an access token, and caches it. */
+  /**
+   * Exchanges the subject token of `source` for an access token, and caches it. A token typed
+   * `oauth-wag+jwt` is a Workload Authorization Grant, which the JWT bearer grant (RFC 7523) sends.
+   */
   async function exchange(source: Source.Source): Promise<AccessToken> {
     const audience = perSource(options.subjectAudience, source) ?? options.issuer
     if (!audience) throw new TypeError('Set `subjectAudience` or `issuer`.')
 
     const subject = await Identity.token({ audience, env, fetch, sources: [source] })
-    const issued = await Exchange.request({
-      clientId: options.clientId,
-      clientSecret: options.clientSecret,
-      endpoint: (await endpoints()).token,
-      fetch,
-      parameters: perSource(options.parameters, source),
-      resource: options.resource,
-      scope: options.scope,
-      subjectExpiresAt: subject.expiresAt,
-      subjectToken: subject.value,
-    })
+    const endpoint = (await endpoints()).token
+    const parameters = perSource(options.parameters, source)
+    const wag = Jwt.typed(Jwt.decode(subject.value)?.header ?? {}, 'oauth-wag+jwt')
+    const issued = wag
+      ? await Exchange.assertion({
+          assertion: subject.value,
+          assertionExpiresAt: subject.expiresAt,
+          endpoint,
+          fetch,
+          parameters,
+          resource: options.resource,
+          scope: options.scope,
+        })
+      : await Exchange.request({
+          clientId: options.clientId,
+          clientSecret: options.clientSecret,
+          endpoint,
+          fetch,
+          parameters,
+          resource: options.resource,
+          scope: options.scope,
+          subjectExpiresAt: subject.expiresAt,
+          subjectToken: subject.value,
+        })
 
     cached = {
       expiresAt: issued.expiresAt,

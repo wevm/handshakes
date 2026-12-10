@@ -1,10 +1,16 @@
-/** @module Trust policies: the rules that map the issuer and claims of a subject token to scopes and a lifetime. */
+/**
+ * @module Trust policies: the rules that map the issuer and claims of a subject token, or of a
+ * Workload Authorization Grant, to scopes and a lifetime.
+ */
 
 /** A trust policy. */
 export type Policy = {
   /** Exact `aud` that the subject token must carry. */
   audience: string
-  /** Exact claim matches. An array matches any of its values. Numbers in the token compare as strings. */
+  /**
+   * Exact claim matches. An array matches any of its values. Numbers in the token compare as strings.
+   * Only a `wag` policy may have no claims.
+   */
   claims: Readonly<Record<string, string | readonly string[]>>
   /** OAuth client that receives the issued token. The Better Auth adapter requires it. */
   clientId?: string | undefined
@@ -19,6 +25,12 @@ export type Policy = {
   maxAge?: number | undefined
   /** Longest lifetime of the issued credential, in seconds. It also ends no later than the subject token. */
   maxLifetime?: number | undefined
+  /**
+   * The grant that the policy accepts. `wag`: a Workload Authorization Grant, sent with the JWT
+   * bearer grant (RFC 7523) and typed `oauth-wag+jwt`. Default: a subject token of the token
+   * exchange (RFC 8693). A policy of one grant never matches a token of the other.
+   */
+  profile?: 'wag' | undefined
   /**
    * RFC 8707 resources that a request may name. A request for another resource receives
    * `invalid_target`. Default: none, so a request that names a resource is refused.
@@ -277,6 +289,39 @@ export declare namespace vercel {
     projectId: string
     /** Slug of the team, for the team issuer. */
     team?: string | undefined
+  }
+}
+
+/**
+ * Returns a policy for the Workload Authorization Grant (draft-carleton-workload-authz-grant) of one
+ * Workload Identity Provider, such as an agent platform. It is the registration of that provider.
+ * Without `claims`, it accepts every workload of the provider, also a `sub` it has not received before.
+ */
+export function wag(options: wag.Options): Policy {
+  return {
+    audience: options.audience,
+    claims: options.claims ?? {},
+    ...optional(options),
+    id: options.id ?? `wag:${options.issuer}`,
+    issuer: options.issuer,
+    profile: 'wag',
+    scopes: options.scopes,
+  }
+}
+
+export declare namespace wag {
+  type Options = Shared & {
+    /** `aud` of the grant: the issuer identifier of the authorization server (RFC 8414). */
+    audience: string
+    /**
+     * Claims that the grant must carry, such as a tenant claim where providers share one issuer, or
+     * `roles`. Never `nickname`, which the platform sets freely. Default: none.
+     */
+    claims?: Readonly<Record<string, string | readonly string[]>> | undefined
+    /** Default: `wag:<issuer>`. */
+    id?: string | undefined
+    /** Issuer identifier of the Workload Identity Provider. The keys come from its discovery document. */
+    issuer: string
   }
 }
 

@@ -136,11 +136,15 @@ RFC 8414 §3.1 inserts the well-known suffix before the path of the issuer.
 | `https://auth.example.com` | `GET /.well-known/oauth-authorization-server`      | `POST /oauth2/token`      |
 | `https://example.com/auth` | `GET /.well-known/oauth-authorization-server/auth` | `POST /auth/oauth2/token` |
 
-The metadata names the token exchange grant only. The endpoint authenticates no client, since the trust policy authorizes the request.
+The metadata names the token exchange grant, and the JWT bearer grant of the [Workload Authorization Grant](/guides/workload-authorization-grant). The endpoint authenticates no client, since the trust policy authorizes the request.
 
 ```json
 {
-  "grant_types_supported": ["urn:ietf:params:oauth:grant-type:token-exchange"],
+  "authorization_grant_profiles_supported": ["urn:ietf:params:oauth:grant-profile:wag"],
+  "grant_types_supported": [
+    "urn:ietf:params:oauth:grant-type:token-exchange",
+    "urn:ietf:params:oauth:grant-type:jwt-bearer"
+  ],
   "issuer": "https://auth.example.com",
   "token_endpoint": "https://auth.example.com/oauth2/token",
   "token_endpoint_auth_methods_supported": ["none"]
@@ -153,7 +157,7 @@ The server checks a token request in this order. The first failed check returns 
 
 1. The body is `application/x-www-form-urlencoded`. Else `invalid_request`.
 2. The body is 64 KiB (65,536 bytes) or less. Else `invalid_request`.
-3. `grant_type` is `urn:ietf:params:oauth:grant-type:token-exchange`. Else `unsupported_grant_type`.
+3. `grant_type` is `urn:ietf:params:oauth:grant-type:token-exchange` or `urn:ietf:params:oauth:grant-type:jwt-bearer`. Else `unsupported_grant_type`.
 4. `requested_token_type` is absent or `urn:ietf:params:oauth:token-type:access_token`. Else `invalid_request`.
 5. `subject_token` is present, and `subject_token_type` is `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`. Else `invalid_request`.
 6. The subject token matches a policy: the signature, `iss`, `exp`, `nbf` with 60 seconds of leeway, `aud`, and the claims. Else `invalid_grant`.
@@ -161,6 +165,8 @@ The server checks a token request in this order. The first failed check returns 
 8. Each `resource` and `audience` field (RFC 8693 §2.1) names a resource of the policy. Else `invalid_target`.
 
 Every refusal in step 6 has the same `error_description`. So a caller cannot learn which check failed, or which policies exist.
+
+A request with `grant_type` `urn:ietf:params:oauth:grant-type:jwt-bearer` sends a Workload Authorization Grant as `assertion`. The server skips steps 4 and 5, and requires `assertion` instead. In step 6, only a `wag` policy matches, and the grant must also have `typ: oauth-wag+jwt`, one `aud`, `iat`, `sub`, and `jti`. A token with `typ: oauth-wag+jwt` never matches a policy of the token exchange. Step 8 reads `resource` only. The response has no `issued_token_type`.
 
 ```http
 POST /oauth2/token HTTP/1.1

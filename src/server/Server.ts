@@ -1,13 +1,20 @@
 /**
- * @module The RFC 8693 token endpoint as a fetch handler. It verifies the subject token against trust
- * policies, and the host issues the credential through `issue`.
+ * @module The token endpoint as a fetch handler, for the token exchange (RFC 8693) and the Workload
+ * Authorization Grant (RFC 7523). It verifies the token against trust policies, and the host issues
+ * the credential through `issue`.
  */
 import * as Jwks from './internal/Jwks.js'
 import * as Subject from './internal/Subject.js'
 import type * as Policy from './Policy.js'
 
-/** Grant type of the token exchange (RFC 8693 §2.1). */
-const grantType = 'urn:ietf:params:oauth:grant-type:token-exchange'
+/** Grant types of the endpoint: the token exchange (RFC 8693 §2.1), and the JWT bearer grant (RFC 7523 §2.1). */
+const grantTypes = {
+  exchange: 'urn:ietf:params:oauth:grant-type:token-exchange',
+  wag: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+} as const
+
+/** Profile of the Workload Authorization Grant (draft-carleton-workload-authz-grant §8). */
+const wagProfile = 'urn:ietf:params:oauth:grant-profile:wag'
 
 /** Largest token request body, in bytes. A subject token is a few kilobytes. */
 const maxBody = 65_536
@@ -42,23 +49,38 @@ export function create(options: create.Options): Server {
         `The request body exceeds ${maxBody} bytes. Send only the token exchange fields.`,
       )
     const form = new URLSearchParams(text)
-    if (form.get('grant_type') !== grantType)
-      return error(400, 'unsupported_grant_type', `grant_type must be ${grantType}.`)
+    const grant = (() => {
+      const value = form.get('grant_type')
+      if (value === grantTypes.exchange) return 'exchange'
+      if (value === grantTypes.wag) return 'wag'
+      return undefined
+    })()
+    if (!grant)
+      return error(
+        400,
+        'unsupported_grant_type',
+        `grant_type must be ${grantTypes.exchange} or ${grantTypes.wag}.`,
+      )
 
     const requested = form.get('requested_token_type')
-    if (requested && requested !== accessTokenType)
+    if (grant === 'exchange' && requested && requested !== accessTokenType)
       return error(400, 'invalid_request', `requested_token_type must be ${accessTokenType}.`)
 
     const policies =
       typeof options.policies === 'function' ? await options.policies(request) : options.policies
     const result = await Subject.verify({
+      grant,
       jwks,
       maxLifetime,
       policies,
       // RFC 8693 §2.1: `resource` and `audience` both name where the client uses the token.
-      resources: [...form.getAll('resource'), ...form.getAll('audience')],
+      resources:
+        grant === 'wag'
+          ? form.getAll('resource')
+          : [...form.getAll('resource'), ...form.getAll('audience')],
       scope: form.get('scope') ?? undefined,
-      subjectToken: form.get('subject_token') ?? undefined,
+      subjectToken:
+        (grant === 'wag' ? form.get('assertion') : form.get('subject_token')) ?? undefined,
       subjectTokenType: form.get('subject_token_type') ?? undefined,
     })
     if (!result.ok) return error(400, result.error, result.errorDescription)
@@ -77,11 +99,12 @@ export function create(options: create.Options): Server {
         '`issue` returned a credential that expires after `expiresAt`. Return an `expiresAt` of at most `IssueContext.expiresAt`.',
       )
 
+    // RFC 7523 returns an RFC 6749 §5.1 response, without `issued_token_type`. No grant returns a refresh token.
     return Response.json(
       {
         access_token: issued.accessToken,
         expires_in: Math.max(0, Math.floor((issued.expiresAt - Date.now()) / 1000)),
-        issued_token_type: accessTokenType,
+        ...(grant === 'exchange' ? { issued_token_type: accessTokenType } : {}),
         scope: (issued.scopes ?? result.scopes).join(' '),
         token_type: 'Bearer',
       },
@@ -95,7 +118,8 @@ export function create(options: create.Options): Server {
 
       if (request.method === 'GET' && url.pathname === metadataPath)
         return Response.json({
-          grant_types_supported: [grantType],
+          authorization_grant_profiles_supported: [wagProfile],
+          grant_types_supported: [grantTypes.exchange, grantTypes.wag],
           issuer: options.issuer,
           token_endpoint: `${issuer.origin}${tokenPath}`,
           token_endpoint_auth_methods_supported: ['none'],
@@ -106,7 +130,7 @@ export function create(options: create.Options): Server {
           return await token(request)
         } catch {
           // Errors of `issue` or of a key request never reach the client in detail.
-          return error(500, 'server_error', 'The token exchange failed.')
+          return error(500, 'server_error', 'The token request failed.')
         }
       }
 

@@ -1,6 +1,54 @@
-/** @module The token exchange (RFC 8693): trades a subject token for an access token at a token endpoint. */
+/**
+ * @module Trades a subject token for an access token at a token endpoint: through the token exchange
+ * (RFC 8693), or as the assertion of the JWT bearer grant (RFC 7523), such as a Workload
+ * Authorization Grant.
+ */
 import * as Errors from './internal/Errors.js'
 import * as OAuth from './internal/OAuth.js'
+
+/**
+ * Sends `assertion` with the JWT bearer grant (RFC 7523 §2.1), such as a Workload Authorization Grant
+ * (draft-carleton-workload-authz-grant §5), for an access token. The request authenticates no client.
+ * A response without `expires_in` expires with the assertion.
+ */
+export async function assertion(options: assertion.Options): Promise<Issued> {
+  const now = Date.now()
+  const result = await OAuth.post({
+    // Extra parameters come before the fields of the grant, so they cannot replace them.
+    body: {
+      resource: options.resource,
+      scope: options.scope,
+      ...options.parameters,
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: options.assertion,
+    },
+    fetch: options.fetch ?? globalThis.fetch,
+    url: options.endpoint,
+  })
+  if (!result.ok) throw new RejectedError(result)
+
+  return issued(result.body, { expiresAt: options.assertionExpiresAt, now })
+}
+
+export declare namespace assertion {
+  type Options = {
+    /** The JWT, such as a Workload Authorization Grant that its platform signs. */
+    assertion: string
+    /** When the assertion expires. The access token is cached no longer. */
+    assertionExpiresAt?: number | undefined
+    /** The token endpoint. */
+    endpoint: string
+    /** Default: `globalThis.fetch`. */
+    fetch?: typeof globalThis.fetch | undefined
+    /** Extra fields of the request. */
+    parameters?: Readonly<Record<string, string>> | undefined
+    /** RFC 8707 resource. draft-carleton-workload-authz-grant §5 recommends it. */
+    resource?: string | undefined
+    /** Space-separated scopes. */
+    scope?: string | undefined
+  }
+  type ErrorType = RejectedError
+}
 
 /** An access token that a token exchange issued. */
 export type Issued = {
@@ -66,38 +114,7 @@ export async function request(options: request.Options): Promise<Issued> {
   })
   if (!result.ok) throw new RejectedError(result)
 
-  const body = result.body
-  const accessToken = body['access_token']
-  if (typeof accessToken !== 'string')
-    throw new RejectedError({
-      error: 'invalid_response',
-      errorDescription: 'The response has no access_token.',
-      status: 200,
-    })
-
-  const expiresIn = body['expires_in']
-  const expiresAt = Math.min(
-    typeof expiresIn === 'number' ? now + expiresIn * 1000 : Number.POSITIVE_INFINITY,
-    options.subjectExpiresAt ?? Number.POSITIVE_INFINITY,
-  )
-  if (!Number.isFinite(expiresAt))
-    throw new RejectedError({
-      error: 'invalid_response',
-      errorDescription: 'The response has no expires_in.',
-      status: 200,
-    })
-
-  const scope = typeof body['scope'] === 'string' && body['scope'] ? body['scope'] : undefined
-  return {
-    accessToken,
-    expiresAt,
-    issuedAt: now,
-    issuedTokenType:
-      typeof body['issued_token_type'] === 'string'
-        ? body['issued_token_type']
-        : 'urn:ietf:params:oauth:token-type:access_token',
-    ...(scope ? { scope } : {}),
-  }
+  return issued(result.body, { expiresAt: options.subjectExpiresAt, now })
 }
 
 export declare namespace request {
@@ -126,4 +143,46 @@ export declare namespace request {
     subjectTokenType?: string | undefined
   }
   type ErrorType = RejectedError
+}
+
+/**
+ * Returns the access token of a successful token response. The expiry is the earlier of
+ * `expires_in` and `options.expiresAt`, the expiry of the token that the request sent.
+ */
+function issued(
+  body: Readonly<Record<string, unknown>>,
+  options: { expiresAt: number | undefined; now: number },
+): Issued {
+  const now = options.now
+  const accessToken = body['access_token']
+  if (typeof accessToken !== 'string')
+    throw new RejectedError({
+      error: 'invalid_response',
+      errorDescription: 'The response has no access_token.',
+      status: 200,
+    })
+
+  const expiresIn = body['expires_in']
+  const expiresAt = Math.min(
+    typeof expiresIn === 'number' ? now + expiresIn * 1000 : Number.POSITIVE_INFINITY,
+    options.expiresAt ?? Number.POSITIVE_INFINITY,
+  )
+  if (!Number.isFinite(expiresAt))
+    throw new RejectedError({
+      error: 'invalid_response',
+      errorDescription: 'The response has no expires_in.',
+      status: 200,
+    })
+
+  const scope = typeof body['scope'] === 'string' && body['scope'] ? body['scope'] : undefined
+  return {
+    accessToken,
+    expiresAt,
+    issuedAt: now,
+    issuedTokenType:
+      typeof body['issued_token_type'] === 'string'
+        ? body['issued_token_type']
+        : 'urn:ietf:params:oauth:token-type:access_token',
+    ...(scope ? { scope } : {}),
+  }
 }

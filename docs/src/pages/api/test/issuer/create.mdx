@@ -52,7 +52,7 @@ Policy.githubActions({ audience, issuer: issuer.url, repositoryId: '812345', sco
 
 - **Type:** `(options: sign.Options) => Promise<string>`
 
-Returns a signed JWT with the claims of `preset`. The header holds `alg: RS256`, `kid`, and `typ: JWT`. The payload holds the claims of the preset, `aud`, `exp`, `iat`, `iss`, `jti`, and `nbf`, then `claims`.
+Returns a signed JWT with the claims of `preset`. The header holds `alg: RS256`, `kid`, and `typ: JWT`, or `typ: oauth-wag+jwt` for `wag`. The payload holds the claims of the preset, `aud`, `exp`, `iat`, `iss`, `jti`, and `nbf`, then `claims`.
 
 ```ts
 // Signs a token for another repository, to test a refusal
@@ -104,6 +104,7 @@ afterAll(() => issuer.close())
 | `gitlab`        | `GITLAB_CI=true`, and the `<AUD>_ID_TOKEN` variable of the audience with a signed token     |
 | `kubernetes`    | None. `env` throws a `TypeError`. Write the token of `sign` to a file for `Source.file`     |
 | `vercel`        | `VERCEL=1`, and `VERCEL_OIDC_TOKEN` with a signed token                                     |
+| `wag`           | None. `env` throws a `TypeError`. Return the token of `sign` from a source of `Source.from` |
 
 Each preset signs tokens with fixed sample claims:
 
@@ -116,6 +117,7 @@ Each preset signs tokens with fixed sample claims:
 | `gitlab`        | `namespace_id: 67890`, `namespace_path: acme`, `project_id: 812345`, `project_path: acme/app`, `ref: main`, `ref_type: branch`, `sub`                                                                                                              |
 | `kubernetes`    | `kubernetes.io` with the namespace and the service account, `sub: system:serviceaccount:default:app`                                                                                                                                               |
 | `vercel`        | `environment: production`, `owner: acme`, `owner_id: team_acme`, `project: app`, `project_id: prj_app`, `sub`                                                                                                                                      |
+| `wag`           | `nickname: Database Migration helper`, `roles: [databases-team]`, `sub: agent/7f3d9as3`                                                                                                                                                            |
 
 ## Endpoints
 

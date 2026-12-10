@@ -24,6 +24,7 @@ export default defineConfig({
       items: [
         { link: '/guides/token-exchange', text: 'Token Exchange' },
         { link: '/guides/device-authorization', text: 'Device Authorization' },
+        { link: '/guides/workload-authorization-grant', text: 'Workload Authorization Grant' },
         { link: '/guides/subject-tokens', text: 'Subject Tokens' },
         { link: '/guides/authorization-server', text: 'Authorization Server' },
         { link: '/guides/better-auth', text: 'Better Auth' },
@@ -65,6 +66,7 @@ export default defineConfig({
             { link: '/api/core/identity/detect', text: 'Identity.detect' },
             { link: '/api/core/device-grant/start', text: 'DeviceGrant.start' },
             { link: '/api/core/exchange/request', text: 'Exchange.request' },
+            { link: '/api/core/exchange/assertion', text: 'Exchange.assertion' },
             {
               link: '/api/core/metadata/authorization-server',
               text: 'Metadata.authorizationServer',

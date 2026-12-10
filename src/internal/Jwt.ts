@@ -62,6 +62,16 @@ export type Decoded = {
 }
 
 /**
+ * Returns whether the `typ` header of `header` names the media type `type`, such as
+ * `oauth-wag+jwt`. It compares without case, and allows the `application/` prefix (RFC 7515 §4.1.9).
+ */
+export function typed(header: Decoded['header'], type: string): boolean {
+  const value = header['typ']
+  if (typeof value !== 'string') return false
+  return value.toLowerCase().replace(/^application\//, '') === type.toLowerCase()
+}
+
+/**
  * Returns whether the signature of `token` verifies with `key`. ES256 signatures are the raw
  * `r || s` form that JWS and WebCrypto share.
  */
